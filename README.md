@@ -8,7 +8,7 @@ Fetches the most recent track from Last.fm API and updates a public GitHub gist 
 
 ## Features
 
--   Runs on user-configurable cron schedule
+-   Runs as a Cloudflare Worker on a cron trigger (every 5 minutes, see `wrangler.jsonc`)
 -   Handles long song titles with smart text wrapping
 -   Centers text within 50 character width
 -   Shows live listening status vs last played
@@ -18,17 +18,20 @@ Fetches the most recent track from Last.fm API and updates a public GitHub gist 
 1. Create a Last.fm API key
 2. Create a GitHub personal access token with gist permissions
 3. Create a public gist on GitHub
-4. Set environment variables:
-    - `LASTFM_API_KEY`
-    - `GH_TOKEN`
-    - `GIST_ID`
-5. Deploy to a server and configure a cron job to run at your desired interval (e.g., `*/10 * * * * node index.js` for every 10 minutes)
+4. Set the Worker secrets:
+    ```bash
+    npx wrangler secret put LASTFM_API_KEY
+    npx wrangler secret put GH_TOKEN
+    npx wrangler secret put GIST_ID
+    ```
+5. Deploy: `npm run deploy`
 
 ## Local development
 
 ```bash
 npm install
-npm start
+npm run dev
+curl "http://localhost:8787/__scheduled?cron=*/5+*+*+*+*"
 ```
 
-Requires `.env` file with the same environment variables as the repository secrets.
+Requires a `.dev.vars` file with the same variables as the Worker secrets.

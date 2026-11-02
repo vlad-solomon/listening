@@ -1,20 +1,19 @@
-import dotenv from "dotenv";
-import { Octokit } from "@octokit/rest";
+const LASTFM_USER = "vladsolomon";
+const GIST_FILE = "listening.js";
 
-dotenv.config();
+function githubHeaders(env) {
+    return {
+        Authorization: `Bearer ${env.GH_TOKEN}`,
+        Accept: "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "listening-worker",
+    };
+}
 
-const LASTFM_API_KEY = process.env.LASTFM_API_KEY;
-const LASTFM_RECENT_URL = `http://ws.audioscrobbler.com/2.0/?method=user.getrecenttracks&user=vladsolomon&api_key=${LASTFM_API_KEY}&limit=1&page=1&format=json`;
-const GITHUB_TOKEN = process.env.GH_TOKEN;
-const GIST_ID = process.env.GIST_ID;
-
-const octokit = new Octokit({
-    auth: GITHUB_TOKEN,
-});
-
-async function getRecentTrack() {
+async function getRecentTrack(env) {
     try {
-        const response = await fetch(LASTFM_RECENT_URL);
+        const url = `https://ws.audioscrobbler.com/2.0/?method=user.getrecenttracks&user=${LASTFM_USER}&api_key=${env.LASTFM_API_KEY}&limit=1&page=1&format=json`;
+        const response = await fetch(url);
 
         if (!response.ok) {
             throw new Error(`HTTP error! status: ${response.status}`);
@@ -103,13 +102,19 @@ function wrapTitle(title, maxWidth = 50) {
     return [centerText(firstLine, maxWidth), centerText(secondLine, maxWidth)];
 }
 
-async function getCurrentGistContent() {
+async function getCurrentGistContent(env) {
     try {
-        const response = await octokit.rest.gists.get({
-            gist_id: GIST_ID,
-        });
+        const response = await fetch(
+            `https://api.github.com/gists/${env.GIST_ID}`,
+            { headers: githubHeaders(env) },
+        );
 
-        return response.data.files["listening.js"]?.content || "";
+        if (!response.ok) {
+            throw new Error(`HTTP error! status: ${response.status}`);
+        }
+
+        const data = await response.json();
+        return data.files[GIST_FILE]?.content || "";
     } catch (error) {
         console.error("Error fetching current gist:", error.message);
         return null;
@@ -133,13 +138,13 @@ ${centeredArtist}
 `;
 }
 
-async function updateGist(trackData) {
+async function updateGist(env, trackData) {
     try {
-        const currentContent = await getCurrentGistContent();
+        const currentContent = await getCurrentGistContent(env);
 
         if (currentContent === null) {
             console.log(
-                "Failed to fetch current gist content, skipping update"
+                "Failed to fetch current gist content, skipping update",
             );
             return null;
         }
@@ -152,37 +157,52 @@ async function updateGist(trackData) {
             return { unchanged: true };
         }
 
-        const response = await octokit.rest.gists.update({
-            gist_id: GIST_ID,
-            files: {
-                "listening.js": {
-                    content: newContent,
-                },
+        const response = await fetch(
+            `https://api.github.com/gists/${env.GIST_ID}`,
+            {
+                method: "PATCH",
+                headers: githubHeaders(env),
+                body: JSON.stringify({
+                    files: { [GIST_FILE]: { content: newContent } },
+                }),
             },
-        });
+        );
 
-        console.log(`Gist updated successfully: ${response.data.html_url}`);
-        return response.data;
+        if (!response.ok) {
+            throw new Error(`HTTP error! status: ${response.status}`);
+        }
+
+        const data = await response.json();
+        console.log(`Gist updated successfully: ${data.html_url}`);
+        return data;
     } catch (error) {
         console.error("Error updating gist:", error.message);
         return null;
     }
 }
 
-const recentTrack = await getRecentTrack();
+async function run(env) {
+    const recentTrack = await getRecentTrack(env);
 
-if (recentTrack) {
-    console.log(recentTrack);
-    const gist = await updateGist(recentTrack);
-    if (gist) {
-        if (gist.unchanged) {
-            console.log("No update needed - content is the same");
-        } else {
-            console.log("Successfully updated now playing status");
+    if (recentTrack) {
+        console.log(recentTrack);
+        const gist = await updateGist(env, recentTrack);
+        if (gist) {
+            if (gist.unchanged) {
+                console.log("No update needed - content is the same");
+            } else {
+                console.log("Successfully updated now playing status");
+            }
         }
+    } else {
+        console.log(
+            "Failed to fetch recent track, skipping gist update to prevent overwriting",
+        );
     }
-} else {
-    console.log(
-        "Failed to fetch recent track, skipping gist update to prevent overwriting"
-    );
 }
+
+export default {
+    async scheduled(controller, env, ctx) {
+        ctx.waitUntil(run(env));
+    },
+};
